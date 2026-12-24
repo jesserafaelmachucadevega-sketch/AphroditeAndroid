@@ -18,4 +18,6 @@ dependencies {
     implementation(libs.coil.svg)
     implementation(libs.coil.gif)
     implementation(libs.androidx.core.ktx)
+
+    testImplementation(libs.junit)
 }

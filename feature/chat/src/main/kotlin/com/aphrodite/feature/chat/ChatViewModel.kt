@@ -27,12 +27,24 @@ data class ToolActivity(
     val isError: Boolean = false,
 )
 
+/** One file or image queued to go out with the next user turn. */
+data class PendingAttachment(
+    val id: String,
+    val name: String,
+    val mimeType: String,
+    val isImage: Boolean,
+    val base64Image: String? = null,
+    val extractedText: String? = null,
+)
+
 /** Everything the chat surface renders. */
 data class ChatUiState(
     val sessions: List<SessionEntity> = emptyList(),
     val activeSession: SessionEntity? = null,
     val messages: List<ChatMessageEntity> = emptyList(),
     val input: String = "",
+    val pendingAttachments: List<PendingAttachment> = emptyList(),
+    val isDictating: Boolean = false,
     /** Answer text accumulated so far for the in-flight turn. */
     val streamingText: String = "",
     val streamingThinking: String = "",
@@ -49,7 +61,7 @@ data class ChatUiState(
     val showModelPicker: Boolean = false,
     val modelQuery: String = "",
 ) {
-    val canSend: Boolean get() = !isStreaming && input.isNotBlank()
+    val canSend: Boolean get() = !isStreaming && (input.isNotBlank() || pendingAttachments.isNotEmpty())
 
     /** The model the active session will use. */
     val currentModel: String? get() = activeSession?.model
@@ -83,9 +95,12 @@ data class ChatUiState(
  */
 @HiltViewModel
 class ChatViewModel @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     private val repository: ChatRepository,
     private val agent: com.aphrodite.core.llm.agent.AgentLoop,
     private val speech: com.aphrodite.core.voice.TextToSpeechEngine,
+    private val dictation: com.aphrodite.core.voice.DictationEngine,
+    private val uploadDao: com.aphrodite.core.database.dao.UploadDao,
     private val preferences: com.aphrodite.core.datastore.PreferencesRepository,
 ) : ViewModel() {
 
@@ -94,6 +109,7 @@ class ChatViewModel @Inject constructor(
 
     private var streamJob: Job? = null
     private var messagesJob: Job? = null
+    private var dictationJob: Job? = null
     private var observedSessionId: String? = null
 
     init {
@@ -128,6 +144,138 @@ class ChatViewModel @Inject constructor(
     }
 
     fun onInputChange(value: String) = _state.update { it.copy(input = value, error = null) }
+
+    fun attachFile(uri: android.net.Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val meta = com.aphrodite.core.media.MediaImportHelper.inspect(context, uri)
+            val mime = meta.mimeType.orEmpty()
+            val name = meta.displayName ?: "attachment"
+
+            if (mime.startsWith("image/")) {
+                val copied = com.aphrodite.core.media.MediaImportHelper.copyToStorage(context, uri, "chat_uploads")
+                copied.onFailure { err ->
+                    _state.update { it.copy(error = err.message ?: "Could not attach image.") }
+                }.onSuccess { file ->
+                    val encoded = encodeImageForVision(file)
+                    if (encoded == null) {
+                        _state.update { it.copy(error = "Could not decode image $name.") }
+                        return@onSuccess
+                    }
+                    val (b64, w, h) = encoded
+                    val id = java.util.UUID.randomUUID().toString()
+                    uploadDao.upsert(
+                        com.aphrodite.core.database.entity.UploadEntity(
+                            id = id,
+                            name = name,
+                            mime = "image/jpeg",
+                            size = file.length(),
+                            localPath = file.absolutePath,
+                            sha256 = id,
+                            width = w,
+                            height = h,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    _state.update {
+                        it.copy(
+                            pendingAttachments = it.pendingAttachments + PendingAttachment(
+                                id = id,
+                                name = name,
+                                mimeType = "image/jpeg",
+                                isImage = true,
+                                base64Image = b64,
+                            ),
+                            error = null,
+                        )
+                    }
+                }
+            } else {
+                val extracted = com.aphrodite.core.media.DocumentTextExtractor.extractFromUri(context, uri)
+                extracted.onFailure { err ->
+                    _state.update { it.copy(error = err.message ?: "Could not extract text from $name.") }
+                }.onSuccess { doc ->
+                    _state.update {
+                        it.copy(
+                            pendingAttachments = it.pendingAttachments + PendingAttachment(
+                                id = java.util.UUID.randomUUID().toString(),
+                                name = doc.sourceFileName ?: doc.title,
+                                mimeType = doc.mimeType,
+                                isImage = false,
+                                extractedText = doc.text.take(24_000),
+                            ),
+                            error = null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun removeAttachment(id: String) = _state.update { current ->
+        current.copy(pendingAttachments = current.pendingAttachments.filterNot { it.id == id })
+    }
+
+    fun toggleDictation() {
+        if (_state.value.isDictating) {
+            dictationJob?.cancel()
+            dictationJob = null
+            _state.update { it.copy(isDictating = false) }
+            return
+        }
+        if (!dictation.available) {
+            _state.update { it.copy(error = "Speech recognition is not available on this device.") }
+            return
+        }
+        if (!dictation.hasPermission) {
+            _state.update { it.copy(error = "Grant microphone permission in Speech or Android Settings to dictate.") }
+            return
+        }
+        val baseInput = _state.value.input.trimEnd()
+        _state.update { it.copy(isDictating = true, error = null) }
+        dictationJob = viewModelScope.launch {
+            val lang = preferences.preferences.first().dictationLanguage
+            val locale = if (lang.isNotBlank()) java.util.Locale.forLanguageTag(lang) else java.util.Locale.getDefault()
+            dictation.listen(locale).collect { event ->
+                when (event) {
+                    is com.aphrodite.core.voice.DictationEvent.Partial -> {
+                        val combined = listOf(baseInput, event.text).filter { it.isNotBlank() }.joinToString(" ")
+                        _state.update { it.copy(input = combined) }
+                    }
+                    is com.aphrodite.core.voice.DictationEvent.Final -> {
+                        val combined = listOf(baseInput, event.text).filter { it.isNotBlank() }.joinToString(" ")
+                        _state.update { it.copy(input = combined, isDictating = false) }
+                    }
+                    is com.aphrodite.core.voice.DictationEvent.Failed -> {
+                        _state.update { it.copy(isDictating = false, error = event.message) }
+                    }
+                }
+            }
+            _state.update { it.copy(isDictating = false) }
+        }
+    }
+
+    private fun encodeImageForVision(file: java.io.File): Triple<String, Int, Int>? = runCatching {
+        val original = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return@runCatching null
+        val maxEdge = 1600
+        val scale = minOf(1f, maxEdge.toFloat() / maxOf(original.width, original.height).coerceAtLeast(1))
+        val scaled = if (scale < 1f) {
+            android.graphics.Bitmap.createScaledBitmap(
+                original,
+                (original.width * scale).toInt().coerceAtLeast(1),
+                (original.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            original
+        }
+        val out = java.io.ByteArrayOutputStream()
+        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+        val w = scaled.width
+        val h = scaled.height
+        if (scaled !== original) scaled.recycle()
+        original.recycle()
+        Triple(java.util.Base64.getEncoder().encodeToString(out.toByteArray()), w, h)
+    }.getOrNull()
 
     fun onSearchChange(value: String) = _state.update { it.copy(searchQuery = value) }
 
@@ -188,20 +336,49 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch { repository.clearMessages(sessionId) }
     }
 
-    /** Sends the composer contents as the next turn. */
+    /** Sends the composer contents and any attached files/images as the next turn. */
     fun send() {
         val session = _state.value.activeSession ?: return
-        val text = _state.value.input.trim()
-        if (text.isEmpty() || _state.value.isStreaming) return
+        val rawText = _state.value.input.trim()
+        val attachments = _state.value.pendingAttachments
+        if ((rawText.isEmpty() && attachments.isEmpty()) || _state.value.isStreaming) return
 
         if (session.endpointId == null || session.model == null) {
             _state.update { it.copy(error = "Choose a model before sending. Add a provider in Settings.") }
             return
         }
 
+        dictationJob?.cancel()
+        dictationJob = null
+
+        val composedText = buildString {
+            if (rawText.isNotBlank()) append(rawText)
+            val textFiles = attachments.filter { !it.isImage && !it.extractedText.isNullOrBlank() }
+            textFiles.forEach { file ->
+                if (isNotEmpty()) append("\n\n")
+                append("[Attached file: ${file.name}]\n")
+                append(file.extractedText)
+            }
+            val images = attachments.filter { it.isImage }
+            if (images.isNotEmpty() && isBlank()) {
+                append(images.joinToString(", ") { "[Image: ${it.name}]" })
+            }
+        }
+
+        val imageBlocks = attachments
+            .filter { it.isImage && !it.base64Image.isNullOrBlank() }
+            .map {
+                com.aphrodite.core.llm.model.ContentBlock.Image(
+                    mimeType = it.mimeType,
+                    base64 = it.base64Image,
+                )
+            }
+
         _state.update {
             it.copy(
                 input = "",
+                pendingAttachments = emptyList(),
+                isDictating = false,
                 isStreaming = true,
                 streamingText = "",
                 streamingThinking = "",
@@ -211,9 +388,12 @@ class ChatViewModel @Inject constructor(
         }
 
         streamJob = viewModelScope.launch {
-            repository.append(session.id, MessageRole.User, text)
+            repository.append(session.id, MessageRole.User, composedText)
 
-            val request = repository.buildRequest(session.id)
+            val request = repository.buildRequest(
+                sessionId = session.id,
+                extraBlocksForLastUser = imageBlocks,
+            )
             if (request == null) {
                 _state.update { it.copy(isStreaming = false, error = "Could not build the request for this model") }
                 return@launch

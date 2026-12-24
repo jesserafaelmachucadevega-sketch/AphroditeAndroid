@@ -3,6 +3,7 @@ package com.aphrodite.feature.calendar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,10 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -29,7 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aphrodite.core.adaptive.AphroditeTwoPane
-import com.aphrodite.core.database.entity.CalendarEventEntity
+import com.aphrodite.core.database.entity.CalendarAccountEntity
 import com.aphrodite.designsystem.components.AphroditeButton
 import com.aphrodite.designsystem.components.AphroditeButtonSize
 import com.aphrodite.designsystem.components.AphroditeButtonStyle
@@ -37,29 +36,36 @@ import com.aphrodite.designsystem.components.AphroditeCard
 import com.aphrodite.designsystem.components.AphroditeDivider
 import com.aphrodite.designsystem.components.AphroditeEmptyState
 import com.aphrodite.designsystem.components.AphroditeIconButton
+import com.aphrodite.designsystem.components.AphroditePasswordField
 import com.aphrodite.designsystem.components.AphroditeSectionHeader
+import com.aphrodite.designsystem.components.AphroditeSpinner
 import com.aphrodite.designsystem.components.AphroditeSwitchRow
 import com.aphrodite.designsystem.components.AphroditeTextField
 import com.aphrodite.designsystem.icons.AphroditeIcons
 import com.aphrodite.designsystem.theme.AphroditeRadius
 import com.aphrodite.designsystem.theme.AphroditeSpacing
 import com.aphrodite.designsystem.theme.aphroditeColors
-import java.time.LocalDate
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 private val MONTH_FORMAT = DateTimeFormatter.ofPattern("MMMM yyyy")
 private val TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
 
+private val RECURRENCE_OPTIONS: List<Pair<String, String?>> = listOf(
+    "Once" to null,
+    "Daily" to "FREQ=DAILY",
+    "Weekdays" to "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+    "Weekly" to "FREQ=WEEKLY",
+    "Monthly" to "FREQ=MONTHLY",
+    "Yearly" to "FREQ=YEARLY",
+)
+
 /**
- * Calendar.
- *
- * A month grid over the selected day's agenda, splitting into two panes on wide layouts. Local
- * events only for now: CalDAV accounts are modelled but not synced.
+ * Calendar with RRULE recurrence expansion and direct CalDAV account sync.
  */
 @Composable
 fun CalendarScreen(
@@ -73,6 +79,16 @@ fun CalendarScreen(
     onDraftChange: (EventDraft) -> Unit,
     onCancelEdit: () -> Unit,
     onSave: () -> Unit,
+    onToggleSyncPanel: () -> Unit,
+    onSyncAll: () -> Unit,
+    onAddAccount: () -> Unit,
+    onAccountDraftChange: (CalDavAccountDraft) -> Unit,
+    onCancelAccountDraft: () -> Unit,
+    onSaveAccount: () -> Unit,
+    onSyncAccount: (String) -> Unit,
+    onDeleteAccount: (String) -> Unit,
+    onImportIcs: () -> Unit = {},
+    onExportIcs: () -> Unit = {},
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -84,8 +100,13 @@ fun CalendarScreen(
             Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 MonthHeader(
                     month = state.month,
+                    syncing = state.syncing,
+                    showSyncPanel = state.showSyncPanel,
+                    hasAccounts = state.accounts.isNotEmpty(),
                     onPrevious = onPreviousMonth,
                     onNext = onNextMonth,
+                    onSync = onSyncAll,
+                    onToggleSyncPanel = onToggleSyncPanel,
                     onAdd = onAdd,
                 )
                 MonthGrid(
@@ -98,17 +119,18 @@ fun CalendarScreen(
         },
         detail = {
             Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                if (state.error != null) {
+                if (state.error != null || state.notice != null) {
+                    val tint = if (state.error != null) aphroditeColors.colorError else aphroditeColors.colorSuccess
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(aphroditeColors.colorError.copy(alpha = 0.14f))
+                            .background(tint.copy(alpha = 0.14f))
                             .padding(horizontal = AphroditeSpacing.md, vertical = AphroditeSpacing.sm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = state.error,
-                            color = aphroditeColors.colorError,
+                            text = state.error ?: state.notice.orEmpty(),
+                            color = tint,
                             style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f),
                         )
@@ -117,21 +139,36 @@ fun CalendarScreen(
                             contentDescription = "Dismiss",
                             onClick = onDismissError,
                             size = 22.dp,
-                            tint = aphroditeColors.colorError,
+                            tint = tint,
                         )
                     }
                 }
-                if (state.draft != null) {
-                    EventEditor(
+                when {
+                    state.showSyncPanel -> CalDavPanel(
+                        accounts = state.accounts,
+                        draft = state.accountDraft,
+                        syncing = state.syncing,
+                        onAddAccount = onAddAccount,
+                        onDraftChange = onAccountDraftChange,
+                        onCancelDraft = onCancelAccountDraft,
+                        onSaveAccount = onSaveAccount,
+                        onSyncAccount = onSyncAccount,
+                        onDeleteAccount = onDeleteAccount,
+                        onImportIcs = onImportIcs,
+                        onExportIcs = onExportIcs,
+                        onClose = onToggleSyncPanel,
+                    )
+
+                    state.draft != null -> EventEditor(
                         draft = state.draft,
                         onChange = onDraftChange,
                         onCancel = onCancelEdit,
                         onSave = onSave,
                     )
-                } else {
-                    DayAgenda(
+
+                    else -> DayAgenda(
                         day = state.selectedDay,
-                        events = state.dayEvents,
+                        occurrences = state.dayOccurrences,
                         onAdd = onAdd,
                         onEdit = onEdit,
                         onDelete = onDelete,
@@ -145,8 +182,13 @@ fun CalendarScreen(
 @Composable
 private fun MonthHeader(
     month: YearMonth,
+    syncing: Boolean,
+    showSyncPanel: Boolean,
+    hasAccounts: Boolean,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onSync: () -> Unit,
+    onToggleSyncPanel: () -> Unit,
     onAdd: () -> Unit,
 ) {
     val colors = aphroditeColors
@@ -176,6 +218,23 @@ private fun MonthHeader(
             onClick = onNext,
             size = 28.dp,
         )
+        if (syncing) {
+            AphroditeSpinner(size = 16.dp)
+        } else if (hasAccounts) {
+            AphroditeIconButton(
+                icon = AphroditeIcons.Refresh,
+                contentDescription = "Sync CalDAV",
+                onClick = onSync,
+                size = 28.dp,
+            )
+        }
+        AphroditeIconButton(
+            icon = AphroditeIcons.Cloud,
+            contentDescription = "CalDAV accounts",
+            onClick = onToggleSyncPanel,
+            size = 28.dp,
+            tint = if (showSyncPanel) colors.accentPrimary else colors.colorMuted,
+        )
         AphroditeIconButton(
             icon = AphroditeIcons.Plus,
             contentDescription = "New event",
@@ -194,7 +253,6 @@ private fun MonthGrid(
     onSelect: (LocalDate) -> Unit,
 ) {
     val colors = aphroditeColors
-    // Monday-first weeks, matching the locale most of Europe and the upstream app use.
     val firstOfMonth = month.atDay(1)
     val leading = (firstOfMonth.dayOfWeek.value - 1).coerceAtLeast(0)
     val daysInMonth = month.lengthOfMonth()
@@ -275,7 +333,7 @@ private fun MonthGrid(
 @Composable
 private fun DayAgenda(
     day: LocalDate,
-    events: List<CalendarEventEntity>,
+    occurrences: List<CalendarOccurrence>,
     onAdd: () -> Unit,
     onEdit: (String) -> Unit,
     onDelete: (String) -> Unit,
@@ -291,7 +349,7 @@ private fun DayAgenda(
         )
         Box(Modifier.size(AphroditeSpacing.md))
 
-        if (events.isEmpty()) {
+        if (occurrences.isEmpty()) {
             AphroditeEmptyState(
                 title = "Nothing scheduled",
                 description = "Add an event for this day.",
@@ -299,9 +357,11 @@ private fun DayAgenda(
                 action = { AphroditeButton(text = "New event", onClick = onAdd, icon = AphroditeIcons.Plus) },
             )
         } else {
-            events.forEach { event ->
-                val start = LocalDateTime.ofInstant(Instant.ofEpochMilli(event.startAt), zone)
-                val end = LocalDateTime.ofInstant(Instant.ofEpochMilli(event.endAt), zone)
+            occurrences.forEach { occ ->
+                val event = occ.event
+                val start = LocalDateTime.ofInstant(Instant.ofEpochMilli(occ.startAt), zone)
+                val end = LocalDateTime.ofInstant(Instant.ofEpochMilli(occ.endAt), zone)
+                val repeatBadge = RruleExpander.describe(event.recurrenceRule)
                 AphroditeCard(
                     modifier = Modifier.fillMaxWidth().padding(bottom = AphroditeSpacing.sm),
                     onClick = { onEdit(event.id) },
@@ -323,14 +383,23 @@ private fun DayAgenda(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val subtitle = buildString {
+                                append(
+                                    if (event.isAllDay) {
+                                        "All day"
+                                    } else {
+                                        "${start.format(TIME_FORMAT)} – ${end.format(TIME_FORMAT)}"
+                                    },
+                                )
+                                repeatBadge?.let { append(" · ").append(it) }
+                                event.location?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+                            }
                             Text(
-                                text = if (event.isAllDay) {
-                                    "All day"
-                                } else {
-                                    "${start.format(TIME_FORMAT)} – ${end.format(TIME_FORMAT)}"
-                                },
+                                text = subtitle,
                                 color = colors.colorMuted,
                                 style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         AphroditeIconButton(
@@ -373,6 +442,12 @@ private fun EventEditor(
             onValueChange = { onChange(draft.copy(title = it)) },
             placeholder = "Title",
             leadingIcon = AphroditeIcons.Type,
+        )
+        AphroditeTextField(
+            value = draft.location,
+            onValueChange = { onChange(draft.copy(location = it)) },
+            placeholder = "Location (optional)",
+            leadingIcon = AphroditeIcons.Globe,
         )
         AphroditeTextField(
             value = draft.description,
@@ -448,6 +523,41 @@ private fun EventEditor(
             }
         }
 
+        Text(
+            text = "Repeat",
+            color = colors.fg,
+            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm),
+        ) {
+            RECURRENCE_OPTIONS.forEach { (label, rule) ->
+                val selected = draft.recurrenceRule.equals(rule, ignoreCase = true) ||
+                    (draft.recurrenceRule.isNullOrBlank() && rule == null)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(AphroditeRadius.xs))
+                        .background(if (selected) colors.accentPrimary.copy(alpha = 0.2f) else colors.toggleBg)
+                        .border(
+                            1.dp,
+                            if (selected) colors.accentPrimary else colors.border,
+                            RoundedCornerShape(AphroditeRadius.xs),
+                        )
+                        .clickable(role = Role.Button) {
+                            onChange(draft.copy(recurrenceRule = rule))
+                        }
+                        .padding(horizontal = AphroditeSpacing.md, vertical = AphroditeSpacing.sm),
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) colors.accentPrimary else colors.fg,
+                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm)) {
             AphroditeButton(
                 text = if (draft.isNew) "Add" else "Save",
@@ -462,5 +572,156 @@ private fun EventEditor(
             )
         }
         Box(Modifier.size(AphroditeSpacing.huge))
+    }
+}
+
+@Composable
+private fun CalDavPanel(
+    accounts: List<CalendarAccountEntity>,
+    draft: CalDavAccountDraft?,
+    syncing: Boolean,
+    onAddAccount: () -> Unit,
+    onDraftChange: (CalDavAccountDraft) -> Unit,
+    onCancelDraft: () -> Unit,
+    onSaveAccount: () -> Unit,
+    onSyncAccount: (String) -> Unit,
+    onDeleteAccount: (String) -> Unit,
+    onImportIcs: () -> Unit,
+    onExportIcs: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val colors = aphroditeColors
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(AphroditeSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(AphroditeSpacing.md),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AphroditeSectionHeader(
+                title = "CalDAV Sync & iCalendar",
+                icon = AphroditeIcons.Cloud,
+                modifier = Modifier.weight(1f),
+            )
+            AphroditeIconButton(
+                icon = AphroditeIcons.Close,
+                contentDescription = "Close",
+                onClick = onClose,
+                size = 28.dp,
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm)) {
+            AphroditeButton(
+                text = "Import .ics",
+                onClick = onImportIcs,
+                icon = AphroditeIcons.Upload,
+                style = AphroditeButtonStyle.Secondary,
+                size = AphroditeButtonSize.Small,
+            )
+            AphroditeButton(
+                text = "Export .ics",
+                onClick = onExportIcs,
+                icon = AphroditeIcons.Download,
+                style = AphroditeButtonStyle.Secondary,
+                size = AphroditeButtonSize.Small,
+            )
+        }
+        AphroditeDivider()
+
+        if (draft != null) {
+            AphroditeTextField(
+                value = draft.name,
+                onValueChange = { onDraftChange(draft.copy(name = it)) },
+                placeholder = "Account name (e.g. Nextcloud)",
+                leadingIcon = AphroditeIcons.Type,
+            )
+            AphroditeTextField(
+                value = draft.serverUrl,
+                onValueChange = { onDraftChange(draft.copy(serverUrl = it)) },
+                placeholder = "https://cloud.example.com/remote.php/dav/calendars/user/",
+                leadingIcon = AphroditeIcons.Server,
+            )
+            AphroditeTextField(
+                value = draft.username,
+                onValueChange = { onDraftChange(draft.copy(username = it)) },
+                placeholder = "Username",
+                leadingIcon = AphroditeIcons.User,
+            )
+            AphroditePasswordField(
+                value = draft.password,
+                onValueChange = { onDraftChange(draft.copy(password = it)) },
+                placeholder = "Password or app password (stored encrypted)",
+                revealed = false,
+                onToggleReveal = {},
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm)) {
+                AphroditeButton(
+                    text = "Save & sync",
+                    onClick = onSaveAccount,
+                    icon = AphroditeIcons.Check,
+                    loading = syncing,
+                )
+                AphroditeButton(
+                    text = "Cancel",
+                    onClick = onCancelDraft,
+                    style = AphroditeButtonStyle.Secondary,
+                )
+            }
+        } else {
+            AphroditeButton(
+                text = "Add CalDAV account",
+                onClick = onAddAccount,
+                icon = AphroditeIcons.Plus,
+                size = AphroditeButtonSize.Small,
+            )
+            AphroditeDivider()
+            if (accounts.isEmpty()) {
+                AphroditeEmptyState(
+                    title = "No CalDAV accounts",
+                    description = "Connect Nextcloud, Radicale, Fastmail, Baikal or any standard CalDAV server.",
+                    icon = AphroditeIcons.Cloud,
+                )
+            } else {
+                accounts.forEach { account ->
+                    AphroditeCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = account.name,
+                                    color = colors.fg,
+                                    style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = account.serverUrl,
+                                    color = colors.colorMuted,
+                                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                account.lastError?.let {
+                                    Text(
+                                        text = it,
+                                        color = colors.colorError,
+                                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
+                            AphroditeIconButton(
+                                icon = AphroditeIcons.Refresh,
+                                contentDescription = "Sync",
+                                onClick = { onSyncAccount(account.id) },
+                                size = 26.dp,
+                            )
+                            AphroditeIconButton(
+                                icon = AphroditeIcons.Trash,
+                                contentDescription = "Delete",
+                                onClick = { onDeleteAccount(account.id) },
+                                size = 26.dp,
+                                tint = colors.colorError,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

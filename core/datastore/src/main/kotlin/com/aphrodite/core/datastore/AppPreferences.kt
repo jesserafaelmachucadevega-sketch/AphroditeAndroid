@@ -35,6 +35,8 @@ data class AppPreferences(
      * comparable, so changing this requires re-indexing.
      */
     val embeddingModel: String = "text-embedding-3-small",
+    /** Optional endpoint override for embeddings; null picks the first compatible provider. */
+    val embeddingEndpointId: String? = null,
     /** Read finished answers aloud as they arrive. */
     val speakReplies: Boolean = false,
     /** Platform voice name; null lets the engine pick, which is usually the right default. */
@@ -43,6 +45,10 @@ data class AppPreferences(
     val speechPitch: Float = 1f,
     /** Language tag for dictation, so it does not silently follow the device. */
     val dictationLanguage: String = "",
+    /** Optional CardDAV addressbook server URL and account username (password lives in SecretStore). */
+    val cardDavUrl: String = "",
+    val cardDavUsername: String = "",
+    val cardDavLastSyncAt: Long? = null,
 ) {
     /** True when backgrounds should animate: enabled here and not disabled by accessibility. */
     val animateBackgrounds: Boolean

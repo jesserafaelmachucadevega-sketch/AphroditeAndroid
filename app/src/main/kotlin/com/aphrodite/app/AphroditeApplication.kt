@@ -23,6 +23,9 @@ class AphroditeApplication : Application() {
     @Inject
     lateinit var taskScheduler: TaskScheduler
 
+    @Inject
+    lateinit var onDeviceLlm: com.aphrodite.core.llm.ondevice.OnDeviceLlmService
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -31,6 +34,7 @@ class AphroditeApplication : Application() {
         // blocks startup: an unreachable server must not stop the app from opening.
         scope.launch {
             runCatching { presetSeeder.seedIfEmpty() }
+            runCatching { onDeviceLlm.syncRegistry() }
             runCatching { mcpManager.refreshAll() }
             // Rebuild background schedules: a task may have been edited while the app was closed.
             runCatching { taskScheduler.syncAll() }

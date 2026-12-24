@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -43,6 +44,7 @@ enum class SettingsCategory(
     Presets("presets", "Presets", AphroditeIcons.Skills, "Models"),
     Mcp("mcp", "MCP", AphroditeIcons.Server, "Models"),
     Appearance("appearance", "Appearance", AphroditeIcons.Palette, "Interface"),
+    Security("security", "Security", AphroditeIcons.Shield, "System"),
     About("about", "About", AphroditeIcons.Info, "System"),
 }
 
@@ -78,6 +80,8 @@ fun SettingsScreen(
     presetsHandlers: PresetsHandlers? = null,
     mcpState: McpState = McpState(),
     mcpHandlers: McpHandlers? = null,
+    securityState: SecurityState = SecurityState(),
+    securityHandlers: SecurityHandlers? = null,
 ) {
     val profile = com.aphrodite.core.adaptive.LocalDeviceProfile.current
     val twoPane = profile.supportsTwoPanes
@@ -98,7 +102,21 @@ fun SettingsScreen(
                     .background(aphroditeColors.border),
             )
             Box(modifier = Modifier.weight(1f)) {
-                SettingsPanel(selected, state, handlers, themes, buildInfo, servicesState, servicesHandlers, presetsState, presetsHandlers, mcpState, mcpHandlers)
+                SettingsPanel(
+                    category = selected,
+                    state = state,
+                    handlers = handlers,
+                    themes = themes,
+                    buildInfo = buildInfo,
+                    servicesState = servicesState,
+                    servicesHandlers = servicesHandlers,
+                    presetsState = presetsState,
+                    presetsHandlers = presetsHandlers,
+                    mcpState = mcpState,
+                    mcpHandlers = mcpHandlers,
+                    securityState = securityState,
+                    securityHandlers = securityHandlers,
+                )
             }
         }
     } else {
@@ -114,6 +132,8 @@ fun SettingsScreen(
             presetsHandlers = presetsHandlers,
             mcpState = mcpState,
             mcpHandlers = mcpHandlers,
+            securityState = securityState,
+            securityHandlers = securityHandlers,
             showCategoryPicker = true,
             onSelect = onSelect,
         )
@@ -169,6 +189,8 @@ private fun SettingsPanel(
     presetsHandlers: PresetsHandlers?,
     mcpState: McpState,
     mcpHandlers: McpHandlers?,
+    securityState: SecurityState,
+    securityHandlers: SecurityHandlers?,
     showCategoryPicker: Boolean = false,
     onSelect: (SettingsCategory) -> Unit = {},
 ) {
@@ -179,7 +201,10 @@ private fun SettingsPanel(
                     .fillMaxWidth()
                     .padding(horizontal = AphroditeSpacing.md, vertical = AphroditeSpacing.sm),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm),
+                ) {
                     SettingsCategory.entries.forEach { entry ->
                         val active = entry == category
                         AphroditeButton(
@@ -234,6 +259,18 @@ private fun SettingsPanel(
                     handlers = handlers,
                     themes = themes,
                 )
+
+                SettingsCategory.Security ->
+                    if (securityHandlers != null) {
+                        SecuritySettingsPanel(state = securityState, handlers = securityHandlers)
+                    } else {
+                        AphroditeEmptyState(
+                            title = "Security unavailable",
+                            description = "No active profile session.",
+                            icon = AphroditeIcons.Shield,
+                        )
+                    }
+
                 SettingsCategory.About -> AboutPanel(buildInfo, handlers)
             }
         }

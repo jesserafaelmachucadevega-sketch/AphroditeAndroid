@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.aphrodite.core.common.layout.LayoutMode
@@ -39,11 +40,15 @@ class PreferencesRepository @Inject constructor(
         val textScale = floatPreferencesKey("text_scale")
         val showBackgroundPattern = booleanPreferencesKey("show_background_pattern")
         val embeddingModel = stringPreferencesKey("embedding_model")
+        val embeddingEndpointId = stringPreferencesKey("embedding_endpoint_id")
         val speakReplies = booleanPreferencesKey("speak_replies")
         val speechVoice = stringPreferencesKey("speech_voice")
         val speechRate = floatPreferencesKey("speech_rate")
         val speechPitch = floatPreferencesKey("speech_pitch")
         val dictationLanguage = stringPreferencesKey("dictation_language")
+        val cardDavUrl = stringPreferencesKey("carddav_url")
+        val cardDavUsername = stringPreferencesKey("carddav_username")
+        val cardDavLastSyncAt = longPreferencesKey("carddav_last_sync_at")
     }
 
     val preferences: Flow<AppPreferences> = context.preferencesStore.data.map { prefs ->
@@ -62,11 +67,15 @@ class PreferencesRepository @Inject constructor(
             textScale = prefs[Keys.textScale] ?: 1f,
             showBackgroundPattern = prefs[Keys.showBackgroundPattern] ?: true,
             embeddingModel = prefs[Keys.embeddingModel] ?: "text-embedding-3-small",
+            embeddingEndpointId = prefs[Keys.embeddingEndpointId],
             speakReplies = prefs[Keys.speakReplies] ?: false,
             speechVoice = prefs[Keys.speechVoice],
             speechRate = prefs[Keys.speechRate] ?: 1f,
             speechPitch = prefs[Keys.speechPitch] ?: 1f,
             dictationLanguage = prefs[Keys.dictationLanguage].orEmpty(),
+            cardDavUrl = prefs[Keys.cardDavUrl].orEmpty(),
+            cardDavUsername = prefs[Keys.cardDavUsername].orEmpty(),
+            cardDavLastSyncAt = prefs[Keys.cardDavLastSyncAt],
         )
     }
 
@@ -102,6 +111,11 @@ class PreferencesRepository @Inject constructor(
     suspend fun setEmbeddingModel(model: String) =
         edit { it[Keys.embeddingModel] = model.trim() }
 
+    suspend fun setEmbeddingEndpointId(endpointId: String?) = edit { prefs ->
+        if (endpointId.isNullOrBlank()) prefs.remove(Keys.embeddingEndpointId)
+        else prefs[Keys.embeddingEndpointId] = endpointId
+    }
+
     suspend fun setSpeakReplies(enabled: Boolean) = edit { it[Keys.speakReplies] = enabled }
 
     suspend fun setSpeechVoice(name: String?) = edit {
@@ -113,6 +127,16 @@ class PreferencesRepository @Inject constructor(
     suspend fun setSpeechPitch(pitch: Float) = edit { it[Keys.speechPitch] = pitch.coerceIn(0.5f, 2f) }
 
     suspend fun setDictationLanguage(tag: String) = edit { it[Keys.dictationLanguage] = tag }
+
+    suspend fun setCardDavConfig(url: String, username: String) = edit { prefs ->
+        prefs[Keys.cardDavUrl] = url.trim()
+        prefs[Keys.cardDavUsername] = username.trim()
+    }
+
+    suspend fun setCardDavLastSyncAt(timestamp: Long?) = edit { prefs ->
+        if (timestamp == null) prefs.remove(Keys.cardDavLastSyncAt)
+        else prefs[Keys.cardDavLastSyncAt] = timestamp
+    }
 
     /** Restores every shell preference to its default. */
     suspend fun resetToDefaults() = context.preferencesStore.edit { it.clear() }

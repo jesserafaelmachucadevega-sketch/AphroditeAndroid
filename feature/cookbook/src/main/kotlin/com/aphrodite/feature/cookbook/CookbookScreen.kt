@@ -56,20 +56,31 @@ fun CookbookScreen(
         verticalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm),
     ) {
         item {
-            AphroditeSectionHeader(title = "Local models", icon = AphroditeIcons.Cookbook)
+            AphroditeSectionHeader(title = "Local models & Hardware Fit", icon = AphroditeIcons.Cookbook)
             Text(
-                text = "${state.readyCount} ready · ${formatBytes(state.storageUsed)} on device",
+                text = "${state.readyCount} ready · ${formatBytes(state.storageUsed)} used · ${formatBytes(state.hardware.freeStorageBytes)} free",
                 color = colors.colorSubheader,
                 style = MaterialTheme.typography.bodySmall,
             )
-            Text(
-                text = "Manage model files here. Running them on the device needs the native " +
-                    "inference engine, which is not built yet — until then use a local runtime " +
-                    "such as Ollama or LM Studio through Providers.",
-                color = colors.colorWarning,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(top = AphroditeSpacing.xs),
-            )
+            AphroditeCard(modifier = Modifier.fillMaxWidth().padding(top = AphroditeSpacing.xs)) {
+                Text(
+                    text = "Device: ${state.hardware.cpuCores} cores (${state.hardware.primaryAbi}) · " +
+                        "${formatBytes(state.hardware.availableRamBytes)} / ${formatBytes(state.hardware.totalRamBytes)} RAM available · " +
+                        "Recommended max GGUF: ${formatBytes(state.hardware.recommendedMaxModelBytes)}",
+                    color = colors.fg,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(
+                    text = if (state.hardware.nativeEngineReady) {
+                        "On-device llama.cpp engine is active. Ready GGUFs appear directly in Chat's model picker."
+                    } else {
+                        "On-device GGUFs are registered in Chat's model picker (native llama.cpp binary loads on arm64-v8a / x86_64 builds)."
+                    },
+                    color = if (state.hardware.nativeEngineReady) colors.colorSuccess else colors.colorSubheader,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = AphroditeSpacing.xs),
+                )
+            }
         }
 
         item {

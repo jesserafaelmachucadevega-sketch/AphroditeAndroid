@@ -45,6 +45,9 @@ interface Tool {
 internal fun JsonObject.requireString(key: String): String? =
     (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
+internal fun JsonObject.optionalString(key: String): String? =
+    (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+
 internal fun JsonObject.optionalInt(key: String): Int? =
     (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull
 

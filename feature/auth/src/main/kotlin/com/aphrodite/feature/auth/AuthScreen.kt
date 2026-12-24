@@ -56,6 +56,8 @@ fun AuthScreen(
     onTotpCodeChange: (String) -> Unit,
     onTogglePassword: () -> Unit,
     onSubmit: () -> Unit,
+    biometricAvailable: Boolean = false,
+    onBiometricUnlock: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = aphroditeColors
@@ -100,6 +102,8 @@ fun AuthScreen(
                         onPasswordChange = onPasswordChange,
                         onTogglePassword = onTogglePassword,
                         onSubmit = onSubmit,
+                        showBiometric = biometricAvailable && state.biometricEnabledForSelected,
+                        onBiometricUnlock = onBiometricUnlock,
                         focusRequester = focusRequester,
                     )
                     AuthStage.TotpChallenge -> TotpBody(
@@ -233,6 +237,8 @@ private fun LoginBody(
     onPasswordChange: (String) -> Unit,
     onTogglePassword: () -> Unit,
     onSubmit: () -> Unit,
+    showBiometric: Boolean,
+    onBiometricUnlock: () -> Unit,
     focusRequester: FocusRequester,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(AphroditeSpacing.md)) {
@@ -290,6 +296,16 @@ private fun LoginBody(
             fillWidth = true,
             size = AphroditeButtonSize.Large,
         )
+        if (showBiometric) {
+            AphroditeButton(
+                text = "Unlock with biometrics",
+                onClick = onBiometricUnlock,
+                icon = AphroditeIcons.Shield,
+                style = com.aphrodite.designsystem.components.AphroditeButtonStyle.Secondary,
+                fillWidth = true,
+                size = AphroditeButtonSize.Large,
+            )
+        }
     }
 }
 

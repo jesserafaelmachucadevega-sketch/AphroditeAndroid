@@ -77,6 +77,9 @@ fun ChatScreen(
     onToggleModelPicker: () -> Unit,
     onModelQueryChange: (String) -> Unit,
     onSelectModel: (String, String) -> Unit,
+    onAttachFile: () -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onToggleDictation: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     AphroditeTwoPane(
@@ -115,6 +118,9 @@ fun ChatScreen(
                 onToggleModelPicker = onToggleModelPicker,
                 onModelQueryChange = onModelQueryChange,
                 onSelectModel = onSelectModel,
+                onAttachFile = onAttachFile,
+                onRemoveAttachment = onRemoveAttachment,
+                onToggleDictation = onToggleDictation,
             )
         },
     )
@@ -274,6 +280,9 @@ private fun Conversation(
     onToggleModelPicker: () -> Unit,
     onModelQueryChange: (String) -> Unit,
     onSelectModel: (String, String) -> Unit,
+    onAttachFile: () -> Unit,
+    onRemoveAttachment: (String) -> Unit,
+    onToggleDictation: () -> Unit,
 ) {
     val colors = aphroditeColors
     val listState = rememberLazyListState()
@@ -347,6 +356,11 @@ private fun Conversation(
             onStop = onStop,
             isStreaming = state.isStreaming,
             enabled = state.activeSession != null,
+            attachments = state.pendingAttachments,
+            isDictating = state.isDictating,
+            onAttachFile = onAttachFile,
+            onRemoveAttachment = onRemoveAttachment,
+            onToggleDictation = onToggleDictation,
         )
     }
 }
@@ -755,53 +769,124 @@ private fun Composer(
     onStop: () -> Unit,
     isStreaming: Boolean,
     enabled: Boolean,
+    attachments: List<PendingAttachment>,
+    isDictating: Boolean,
+    onAttachFile: () -> Unit,
+    onRemoveAttachment: (String) -> Unit,
+    onToggleDictation: () -> Unit,
 ) {
     val colors = aphroditeColors
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.panel)
             .padding(AphroditeSpacing.sm),
-        verticalAlignment = Alignment.Bottom,
     ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(AphroditeRadius.sm))
-                .background(colors.inputBg)
-                .border(1.dp, colors.inputBorder, RoundedCornerShape(AphroditeRadius.sm))
-                .padding(horizontal = AphroditeSpacing.md, vertical = AphroditeSpacing.md),
+        if (attachments.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = AphroditeSpacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                attachments.forEach { att ->
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(AphroditeRadius.xs))
+                            .background(colors.toggleBg)
+                            .border(1.dp, colors.border, RoundedCornerShape(AphroditeRadius.xs))
+                            .padding(horizontal = AphroditeSpacing.sm, vertical = AphroditeSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.xs),
+                    ) {
+                        Icon(
+                            imageVector = if (att.isImage) AphroditeIcons.Image else AphroditeIcons.File,
+                            contentDescription = null,
+                            tint = colors.accentPrimary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = att.name.take(24),
+                            color = colors.fg,
+                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                        AphroditeIconButton(
+                            icon = AphroditeIcons.Close,
+                            contentDescription = "Remove attachment",
+                            onClick = { onRemoveAttachment(att.id) },
+                            size = 18.dp,
+                            tint = colors.colorMuted,
+                        )
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            if (value.isEmpty()) {
-                Text(
-                    text = if (enabled) "Send a message" else "Select a chat first",
-                    color = colors.colorMuted.copy(alpha = 0.7f),
-                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            AphroditeIconButton(
+                icon = AphroditeIcons.Paperclip,
+                contentDescription = "Attach file or image",
+                onClick = onAttachFile,
+                enabled = enabled && !isStreaming,
+                tint = colors.colorMuted,
+                size = 40.dp,
+            )
+            AphroditeIconButton(
+                icon = if (isDictating) AphroditeIcons.MicOff else AphroditeIcons.Mic,
+                contentDescription = if (isDictating) "Stop dictation" else "Dictate message",
+                onClick = onToggleDictation,
+                enabled = enabled && !isStreaming,
+                tint = if (isDictating) colors.colorError else colors.colorMuted,
+                size = 40.dp,
+            )
+            Box(Modifier.size(AphroditeSpacing.xs))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(AphroditeRadius.sm))
+                    .background(colors.inputBg)
+                    .border(1.dp, colors.inputBorder, RoundedCornerShape(AphroditeRadius.sm))
+                    .padding(horizontal = AphroditeSpacing.md, vertical = AphroditeSpacing.md),
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = when {
+                            isDictating -> "Listening…"
+                            enabled -> "Send a message"
+                            else -> "Select a chat first"
+                        },
+                        color = colors.colorMuted.copy(alpha = 0.7f),
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    enabled = enabled,
+                    textStyle = TextStyle(
+                        color = colors.fg,
+                        fontSize = androidx.compose.material3.MaterialTheme.typography.bodyMedium.fontSize,
+                    ),
+                    cursorBrush = SolidColor(colors.accentPrimary),
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                enabled = enabled,
-                textStyle = TextStyle(
-                    color = colors.fg,
-                    fontSize = androidx.compose.material3.MaterialTheme.typography.bodyMedium.fontSize,
-                ),
-                cursorBrush = SolidColor(colors.accentPrimary),
-                maxLines = 6,
-                modifier = Modifier.fillMaxWidth(),
+            Box(Modifier.size(AphroditeSpacing.sm))
+            AphroditeIconButton(
+                icon = if (isStreaming) AphroditeIcons.Stop else AphroditeIcons.Send,
+                contentDescription = if (isStreaming) "Stop" else "Send",
+                onClick = { if (isStreaming) onStop() else onSend() },
+                enabled = enabled && (isStreaming || value.isNotBlank() || attachments.isNotEmpty()),
+                tint = if (isStreaming) colors.colorError else colors.accentPrimary,
+                filled = true,
+                size = 44.dp,
             )
         }
-        Box(Modifier.size(AphroditeSpacing.sm))
-        AphroditeIconButton(
-            icon = if (isStreaming) AphroditeIcons.Stop else AphroditeIcons.Send,
-            contentDescription = if (isStreaming) "Stop" else "Send",
-            onClick = { if (isStreaming) onStop() else onSend() },
-            enabled = enabled && (isStreaming || value.isNotBlank()),
-            tint = if (isStreaming) colors.colorError else colors.accentPrimary,
-            filled = true,
-            size = 44.dp,
-        )
     }
 }
 

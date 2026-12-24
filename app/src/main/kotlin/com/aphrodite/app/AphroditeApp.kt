@@ -5,7 +5,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aphrodite.app.navigation.AphroditeNavHost
@@ -22,6 +25,7 @@ import com.aphrodite.designsystem.theme.resolveThemeId
 import com.aphrodite.feature.auth.AuthScreen
 import com.aphrodite.feature.auth.AuthStage
 import com.aphrodite.feature.auth.AuthViewModel
+import com.aphrodite.feature.auth.BiometricUnlockHelper
 
 /**
  * The application root.
@@ -37,6 +41,9 @@ fun AphroditeApp(
 ) {
     val preferences by viewModel.state.collectAsStateWithLifecycle()
     val authState by authViewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
+    val biometricAvailable = remember(context) { BiometricUnlockHelper.canAuthenticate(context) }
 
     AphroditeTheme(
         themeId = resolveThemeId(preferences.themeId, preferences.followSystemTheme),
@@ -46,7 +53,11 @@ fun AphroditeApp(
         AphroditeAdaptiveProvider(mode = preferences.layoutMode) {
             RootBackground(preferences) {
                 if (authState.stage == AuthStage.Unlocked) {
-                    AphroditeNavHost(viewModel = viewModel)
+                    AphroditeNavHost(
+                        viewModel = viewModel,
+                        authViewModel = authViewModel,
+                        biometricAvailable = biometricAvailable,
+                    )
                 } else {
                     AuthScreen(
                         state = authState,
@@ -57,6 +68,16 @@ fun AphroditeApp(
                         onTotpCodeChange = authViewModel::onTotpCodeChange,
                         onTogglePassword = authViewModel::togglePasswordVisibility,
                         onSubmit = authViewModel::submit,
+                        biometricAvailable = biometricAvailable && activity != null,
+                        onBiometricUnlock = {
+                            if (activity != null) {
+                                BiometricUnlockHelper.authenticate(
+                                    activity = activity,
+                                    onSuccess = authViewModel::unlockWithBiometric,
+                                    onError = authViewModel::onBiometricError,
+                                )
+                            }
+                        },
                     )
                 }
             }

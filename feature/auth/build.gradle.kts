@@ -17,4 +17,7 @@ dependencies {
     implementation(project(":core:datastore"))
     implementation(project(":core:database"))
     implementation(project(":core:security"))
+
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.fragment)
 }

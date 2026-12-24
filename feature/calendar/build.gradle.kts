@@ -18,4 +18,6 @@ dependencies {
     implementation(project(":core:network"))
     implementation(project(":core:security"))
     implementation(project(":core:notifications"))
+
+    testImplementation(libs.junit)
 }

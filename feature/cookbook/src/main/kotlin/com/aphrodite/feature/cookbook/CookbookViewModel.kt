@@ -19,6 +19,7 @@ import javax.inject.Inject
 data class CookbookUiState(
     val models: List<LocalModelEntity> = emptyList(),
     val storageUsed: Long = 0,
+    val hardware: DeviceHardwareProfile = DeviceHardwareProfile(),
     val url: String = "",
     val busy: Boolean = false,
     val error: String? = null,
@@ -28,26 +29,28 @@ data class CookbookUiState(
 }
 
 /**
- * On-device models.
- *
- * The list is honest about what a model is: a file. It can be downloaded, imported, inspected and
- * deleted, and the screen says plainly which part of the pipeline is in place and which is not,
- * rather than implying a model can be run when it cannot.
+ * On-device GGUF model manager with hardware RAM/storage fit detection and live registration into
+ * [com.aphrodite.core.llm.ondevice.OnDeviceLlmService] so downloaded models appear in Chat.
  */
 @HiltViewModel
 class CookbookViewModel @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     private val dao: LocalModelDao,
     private val repository: LocalModelRepository,
+    private val onDevice: com.aphrodite.core.llm.ondevice.OnDeviceLlmService,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(CookbookUiState())
+    private val _state = MutableStateFlow(CookbookUiState(hardware = DeviceHardwareProfile.detect(context)))
     val state: StateFlow<CookbookUiState> = _state.asStateFlow()
 
     private val downloads = mutableMapOf<String, Job>()
 
     init {
         viewModelScope.launch {
-            dao.observeAll().collect { models -> _state.update { it.copy(models = models) } }
+            dao.observeAll().collect { models ->
+                _state.update { it.copy(models = models, hardware = DeviceHardwareProfile.detect(context)) }
+                runCatching { onDevice.syncRegistry() }
+            }
         }
         viewModelScope.launch {
             dao.observeTotalSize().collect { total -> _state.update { it.copy(storageUsed = total) } }
@@ -102,11 +105,12 @@ class CookbookViewModel @Inject constructor(
 
         downloads[id] = viewModelScope.launch {
             val result = repository.download(id, url)
+            if (result.isSuccess) runCatching { onDevice.syncRegistry() }
             _state.update {
                 it.copy(
                     busy = downloads.values.any { job -> job.isActive },
                     error = result.exceptionOrNull()?.message,
-                    notice = if (result.isSuccess) "Downloaded." else null,
+                    notice = if (result.isSuccess) "Downloaded and added to Chat's model picker." else null,
                 )
             }
             downloads.remove(id)
@@ -117,11 +121,12 @@ class CookbookViewModel @Inject constructor(
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
             val result = repository.import(uri, name)
+            if (result.isSuccess) runCatching { onDevice.syncRegistry() }
             _state.update {
                 it.copy(
                     busy = false,
                     error = result.exceptionOrNull()?.message,
-                    notice = result.getOrNull()?.let { "Imported." },
+                    notice = result.getOrNull()?.let { "Imported and added to Chat's model picker." },
                 )
             }
         }
@@ -131,8 +136,10 @@ class CookbookViewModel @Inject constructor(
         downloads[model.id]?.cancel()
         downloads.remove(model.id)
         viewModelScope.launch {
+            onDevice.unload()
             repository.delete(model)
             dao.delete(model.id)
+            runCatching { onDevice.syncRegistry() }
             _state.update { it.copy(notice = "Removed ${model.name}.") }
         }
     }

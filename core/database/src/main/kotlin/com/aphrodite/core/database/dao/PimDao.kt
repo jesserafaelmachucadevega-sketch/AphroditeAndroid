@@ -157,11 +157,21 @@ interface CalendarDao {
     @Query("UPDATE calendars SET visible = :visible WHERE id = :id")
     suspend fun setCalendarVisible(id: String, visible: Boolean)
 
-    @Query("SELECT * FROM calendar_events WHERE start_at < :rangeEnd AND end_at >= :rangeStart ORDER BY start_at ASC")
+    @Query(
+        "SELECT * FROM calendar_events WHERE (start_at < :rangeEnd AND end_at >= :rangeStart) " +
+            "OR (recurrence_rule IS NOT NULL AND recurrence_rule != '' AND start_at < :rangeEnd) " +
+            "ORDER BY start_at ASC",
+    )
     fun observeEventsInRange(rangeStart: Long, rangeEnd: Long): Flow<List<CalendarEventEntity>>
 
     @Query("SELECT * FROM calendar_events WHERE calendar_id = :calendarId ORDER BY start_at ASC")
     fun observeEventsForCalendar(calendarId: String): Flow<List<CalendarEventEntity>>
+
+    @Query("SELECT * FROM calendars WHERE account_id = :accountId AND remote_href = :href LIMIT 1")
+    suspend fun calendarByRemoteHref(accountId: String, href: String): CalendarEntity?
+
+    @Query("SELECT * FROM calendars WHERE account_id = :accountId")
+    suspend fun calendarsForAccount(accountId: String): List<CalendarEntity>
 
     @Query("SELECT * FROM calendar_events WHERE id = :id")
     suspend fun event(id: String): CalendarEventEntity?

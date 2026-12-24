@@ -2,6 +2,7 @@ plugins {
     id("aphrodite.android.library")
     id("aphrodite.android.library.compose")
     id("aphrodite.android.hilt")
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -18,4 +19,8 @@ dependencies {
     implementation(project(":core:datastore"))
     implementation(project(":core:llm"))
     implementation(project(":core:security"))
+    implementation(project(":feature:auth"))
+
+    implementation(libs.kotlinx.serialization.json)
+    testImplementation(libs.junit)
 }

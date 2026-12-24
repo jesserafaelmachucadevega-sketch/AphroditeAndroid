@@ -87,6 +87,18 @@ val aphroditeDestinations: List<AphroditeDestination> = listOf(
         section = Sections.TOOLS,
     ),
     AphroditeDestination(
+        route = Routes.RESEARCH,
+        label = "Research",
+        icon = AphroditeIcons.Research,
+        section = Sections.TOOLS,
+    ),
+    AphroditeDestination(
+        route = Routes.TOOLS,
+        label = "Tools",
+        icon = AphroditeIcons.Tools,
+        section = Sections.TOOLS,
+    ),
+    AphroditeDestination(
         route = Routes.SPEECH,
         label = "Speech",
         icon = AphroditeIcons.Volume,

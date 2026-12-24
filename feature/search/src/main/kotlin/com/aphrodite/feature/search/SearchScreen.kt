@@ -36,6 +36,7 @@ import com.aphrodite.designsystem.theme.aphroditeColors
 fun SearchScreen(
     state: SearchUiState,
     onQueryChange: (String) -> Unit,
+    onSelectHit: (SearchHit) -> Unit,
     onClear: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
@@ -105,7 +106,7 @@ fun SearchScreen(
             else -> {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     items(state.results, key = { it.kind + it.id }) { hit ->
-                        SearchRow(hit)
+                        SearchRow(hit = hit, onClick = { onSelectHit(hit) })
                     }
                 }
             }
@@ -114,34 +115,49 @@ fun SearchScreen(
 }
 
 @Composable
-private fun SearchRow(hit: SearchHit) {
+private fun SearchRow(hit: SearchHit, onClick: () -> Unit) {
     val colors = aphroditeColors
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = AphroditeSpacing.sm, vertical = AphroditeSpacing.xs)) {
-        AphroditeCard(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = hit.kind.uppercase(),
-                color = colors.colorAccent,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = hit.title.ifBlank { "(untitled)" },
-                color = colors.fg,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            hit.snippet
-                ?.takeIf { it.isNotBlank() && it != hit.title }
-                ?.let { snippet ->
+        AphroditeCard(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onClick,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = snippet,
-                        color = colors.colorSubheader,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 3,
+                        text = hit.kind.uppercase(),
+                        color = colors.colorAccent,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = hit.title.ifBlank { "(untitled)" },
+                        color = colors.fg,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    hit.snippet
+                        ?.takeIf { it.isNotBlank() && it != hit.title }
+                        ?.let { snippet ->
+                            Text(
+                                text = snippet,
+                                color = colors.colorSubheader,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                 }
+                androidx.compose.material3.Icon(
+                    imageVector = AphroditeIcons.ChevronRight,
+                    contentDescription = "Open",
+                    tint = colors.colorMuted,
+                )
+            }
         }
     }
 }

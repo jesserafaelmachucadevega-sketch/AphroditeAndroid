@@ -38,44 +38,65 @@ import javax.inject.Singleton
 class LlmClient @Inject constructor(
     private val httpFactory: HttpClientFactory,
     private val adapters: ProviderAdapterRegistry,
+    private val onDevice: com.aphrodite.core.llm.ondevice.OnDeviceLlmService,
 ) {
 
     /** Streams a request, emitting normalised events as they arrive. */
-    fun stream(request: LlmRequest): Flow<LlmEvent> = flow {
-        val adapter = adapters.forKind(ProviderKind.fromId(request.providerId))
-        val sse = SseClient(httpFactory.streaming)
-
-        val assembler = StreamAssembler()
-
-        try {
-            sse.stream(adapter.buildStreamRequest(request)).collect { frame ->
-                if (frame.data == DONE_SENTINEL) return@collect
-
-                val payload = runCatching { JSON.parseToJsonElement(frame.data).jsonObject }.getOrNull()
-                if (payload == null) return@collect
-
-                for (delta in adapter.parseStreamPayload(payload)) {
-                    assembler.accept(delta)?.forEach { emit(it) }
-                }
-            }
-            // The socket closed; flush anything the provider left buffered.
-            assembler.finish()?.forEach { emit(it) }
-        } catch (e: CancellationException) {
-            emit(LlmEvent.Cancelled)
-            throw e
-        } catch (e: com.aphrodite.core.network.SseHttpException) {
-            // Keep the status: it is what tells the UI whether to blame the key or the URL.
-            emit(LlmEvent.Failed(e.body.ifBlank { "The provider returned HTTP ${e.status}" }, e.status))
-        } catch (e: ProviderHttpException) {
-            emit(LlmEvent.Failed(e.body.ifBlank { "The provider returned HTTP ${e.status}" }, e.status))
-        } catch (e: Exception) {
-            emit(LlmEvent.Failed(e.message ?: "The request failed"))
+    fun stream(request: LlmRequest): Flow<LlmEvent> {
+        val kind = ProviderKind.fromId(request.providerId)
+        if (kind == ProviderKind.OnDevice) {
+            return onDevice.stream(request)
         }
-    }.flowOn(Dispatchers.IO)
+        return flow {
+            val adapter = adapters.forKind(kind)
+            val sse = SseClient(httpFactory.streaming)
+
+            val assembler = StreamAssembler()
+
+            try {
+                sse.stream(adapter.buildStreamRequest(request)).collect { frame ->
+                    if (frame.data == DONE_SENTINEL) return@collect
+
+                    val payload = runCatching { JSON.parseToJsonElement(frame.data).jsonObject }.getOrNull()
+                    if (payload == null) return@collect
+
+                    for (delta in adapter.parseStreamPayload(payload)) {
+                        assembler.accept(delta)?.forEach { emit(it) }
+                    }
+                }
+                // The socket closed; flush anything the provider left buffered.
+                assembler.finish()?.forEach { emit(it) }
+            } catch (e: CancellationException) {
+                emit(LlmEvent.Cancelled)
+                throw e
+            } catch (e: com.aphrodite.core.network.SseHttpException) {
+                // Keep the status: it is what tells the UI whether to blame the key or the URL.
+                emit(LlmEvent.Failed(e.body.ifBlank { "The provider returned HTTP ${e.status}" }, e.status))
+            } catch (e: ProviderHttpException) {
+                emit(LlmEvent.Failed(e.body.ifBlank { "The provider returned HTTP ${e.status}" }, e.status))
+            } catch (e: Exception) {
+                emit(LlmEvent.Failed(e.message ?: "The request failed"))
+            }
+        }.flowOn(Dispatchers.IO)
+    }
 
     /** Runs a request without streaming, for probes and short utility calls. */
     suspend fun complete(request: LlmRequest): LlmResult = withContext(Dispatchers.IO) {
-        val adapter = adapters.forKind(ProviderKind.fromId(request.providerId))
+        val kind = ProviderKind.fromId(request.providerId)
+        if (kind == ProviderKind.OnDevice) {
+            val sb = StringBuilder()
+            var error: String? = null
+            onDevice.stream(request).collect { event ->
+                when (event) {
+                    is LlmEvent.Delta -> sb.append(event.text)
+                    is LlmEvent.Failed -> error = event.message
+                    else -> Unit
+                }
+            }
+            error?.let { throw ProviderHttpException(500, it) }
+            return@withContext LlmResult(content = sb.toString(), model = request.model)
+        }
+        val adapter = adapters.forKind(kind)
         val call = httpFactory.standard.newCall(adapter.buildRequest(request))
         call.execute().use { response ->
             val body = response.body?.string().orEmpty()
@@ -106,7 +127,12 @@ class LlmClient @Inject constructor(
         apiKey: String?,
         headers: Map<String, String> = emptyMap(),
     ) = withContext(Dispatchers.IO) {
-        adapters.forKind(kind).listModels(httpFactory.standard, baseUrl, apiKey, headers)
+        if (kind == ProviderKind.OnDevice) {
+            onDevice.syncRegistry()
+            emptyList()
+        } else {
+            adapters.forKind(kind).listModels(httpFactory.standard, baseUrl, apiKey, headers)
+        }
     }
 
     private companion object {

@@ -19,5 +19,4 @@ dependencies {
     implementation(project(":core:llm"))
     implementation(project(":core:network"))
     implementation(project(":core:security"))
-    implementation(project(":core:speech"))
 }

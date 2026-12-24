@@ -114,13 +114,7 @@ class LocalModelRepository @Inject constructor(
                         null,
                         System.currentTimeMillis(),
                     )
-                    dao.recordMetadata(
-                        modelId,
-                        guessQuantization(record.fileName),
-                        guessParameters(record.fileName),
-                        guessContextLength(record.fileName),
-                        System.currentTimeMillis(),
-                    )
+                    recordBestMetadata(modelId, target, record.fileName)
                 }
             }
         }.onFailure { error ->
@@ -171,17 +165,35 @@ class LocalModelRepository @Inject constructor(
                 }
                 is Verification.Valid -> {
                     dao.finish(id, LocalModelStatus.Ready, target.length(), target.length(), null, System.currentTimeMillis())
-                    dao.recordMetadata(
-                        id,
-                        guessQuantization(name),
-                        guessParameters(name),
-                        guessContextLength(name),
-                        System.currentTimeMillis(),
-                    )
+                    recordBestMetadata(id, target, name)
                     id
                 }
             }
         }
+    }
+
+    /** Reads real GGUF header metadata via llama.cpp when available, falling back to filename heuristics. */
+    private suspend fun recordBestMetadata(modelId: String, file: File, fileName: String) {
+        val inspected = runCatching {
+            com.aphrodite.inference.llama.LlamaInspector.inspect(file.absolutePath)
+        }.getOrNull()
+
+        val paramsBillions = inspected?.parameterCount
+            ?.takeIf { it > 0L }
+            ?.let { it / 1_000_000_000.0 }
+            ?: guessParameters(fileName)
+        val contextLength = inspected?.trainedContextLength
+            ?.takeIf { it > 0 }
+            ?: guessContextLength(fileName)
+        val quant = guessQuantization(fileName) ?: inspected?.architecture
+
+        dao.recordMetadata(
+            modelId,
+            quant,
+            paramsBillions,
+            contextLength,
+            System.currentTimeMillis(),
+        )
     }
 
     /**

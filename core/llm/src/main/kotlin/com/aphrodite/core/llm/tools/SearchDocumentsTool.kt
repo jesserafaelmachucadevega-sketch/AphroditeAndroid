@@ -60,6 +60,12 @@ class SearchDocumentsTool @Inject constructor(
 
         val limit = (arguments.optionalInt("limit") ?: 5).coerceIn(1, 10)
 
+        if (!rag.hasIndexedChunks()) {
+            return ToolOutcome.Success(
+                "Nothing is indexed in Documents yet. Ask the user to add or import a document first.",
+            )
+        }
+
         val result = rag.search(query, limit)
         result.exceptionOrNull()?.let { error ->
             return ToolOutcome.Failure(
@@ -67,15 +73,14 @@ class SearchDocumentsTool @Inject constructor(
                 // The most common cause is a provider with no embeddings endpoint, which is worth
                 // naming here rather than making the model guess at a workaround.
                 "The embedding provider may not support /embeddings. Ask the user to check " +
-                    "Settings → Providers.",
+                    "Documents → Embedding model or Settings → Providers.",
             )
         }
 
         val hits = result.getOrDefault(emptyList())
         if (hits.isEmpty()) {
             return ToolOutcome.Success(
-                "No documents matched \"$query\". Either nothing is indexed yet, or the wording " +
-                    "does not appear in the stored text.",
+                "No documents matched \"$query\". The wording may not appear in the indexed text.",
             )
         }
 

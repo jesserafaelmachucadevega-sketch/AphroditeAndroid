@@ -180,6 +180,7 @@ class ChatRepository @Inject constructor(
         sessionId: String,
         presetId: String? = null,
         historyLimit: Int = 200,
+        extraBlocksForLastUser: List<com.aphrodite.core.llm.model.ContentBlock> = emptyList(),
     ): LlmRequest? {
         val session = sessionDao.getById(sessionId) ?: return null
         val endpointId = session.endpointId ?: return null
@@ -191,9 +192,20 @@ class ChatRepository @Inject constructor(
         val preset = presetId?.let { presetDao.getById(it) } ?: presetDao.active()
 
         val history = messageDao.forSession(sessionId).takeLast(historyLimit)
+        val lastUserIndex = history.indexOfLast { it.role == MessageRole.User }
 
         val messages = buildList {
-            history.forEach { entry ->
+            history.forEachIndexed { index, entry ->
+                val blocks = if (index == lastUserIndex && extraBlocksForLastUser.isNotEmpty()) {
+                    buildList {
+                        if (entry.content.isNotBlank()) {
+                            add(com.aphrodite.core.llm.model.ContentBlock.Text(entry.content))
+                        }
+                        addAll(extraBlocksForLastUser)
+                    }
+                } else {
+                    emptyList()
+                }
                 add(
                     LlmMessage(
                         role = when (entry.role) {
@@ -203,6 +215,7 @@ class ChatRepository @Inject constructor(
                             MessageRole.Tool -> LlmRole.Tool
                         },
                         content = entry.content,
+                        blocks = blocks,
                     ),
                 )
             }

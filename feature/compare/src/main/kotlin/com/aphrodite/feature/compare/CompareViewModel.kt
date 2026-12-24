@@ -24,6 +24,7 @@ enum class RunStatus { Running, Done, Failed }
 data class CompareRun(
     val modelKey: String,
     val label: String,
+    val blindAlias: String,
     val endpointName: String,
     val status: RunStatus = RunStatus.Running,
     val text: String = "",
@@ -45,6 +46,11 @@ data class CompareUiState(
     val choices: List<ModelChoice> = emptyList(),
     val selected: List<String> = emptyList(),
     val runs: List<CompareRun> = emptyList(),
+    val blindMode: Boolean = false,
+    val revealed: Boolean = true,
+    val winnerKey: String? = null,
+    /** Cumulative wins by model display label across this session's votes. */
+    val scoreboard: Map<String, Int> = emptyMap(),
     val running: Boolean = false,
     val error: String? = null,
 ) {
@@ -52,21 +58,17 @@ data class CompareUiState(
     val canRun: Boolean
         get() = !running && prompt.isNotBlank() && selected.size in 2..MAX_MODELS
 
+    val canVote: Boolean
+        get() = !running && winnerKey == null && runs.size >= 2 && runs.all { it.status != RunStatus.Running }
+
     companion object {
         const val MAX_MODELS = 3
     }
 }
 
 /**
- * Runs one prompt against several models at once.
- *
- * The runs are independent and run concurrently: a comparison where the second model waits for the
- * first is three times slower for no gain, and the whole point is to see the answers next to each
- * other rather than one after another.
- *
- * Results are not saved. A comparison is about judging models against each other in the moment, and
- * filing each answer as a session would clutter the chat list with near-duplicates of the same
- * question.
+ * Runs one prompt concurrently against 2–3 models with optional Blind Mode (shuffled anonymous
+ * panes), winner voting, and a cumulative session scoreboard.
  */
 @HiltViewModel
 class CompareViewModel @Inject constructor(
@@ -85,8 +87,6 @@ class CompareViewModel @Inject constructor(
                     val choices = list.map { it.toChoice() }
                     current.copy(
                         choices = choices,
-                        // Drop anything that has since been removed, so Run cannot target a model
-                        // that no longer exists.
                         selected = current.selected.filter { key -> choices.any { it.key == key } },
                     )
                 }
@@ -102,6 +102,30 @@ class CompareViewModel @Inject constructor(
 
     fun onPromptChange(prompt: String) = _state.update { it.copy(prompt = prompt) }
 
+    fun toggleBlindMode(enabled: Boolean) = _state.update {
+        it.copy(blindMode = enabled, revealed = !enabled || it.winnerKey != null)
+    }
+
+    fun reveal() = _state.update { it.copy(revealed = true) }
+
+    fun vote(modelKey: String) {
+        val current = _state.value
+        if (!current.canVote) return
+        val winner = current.runs.firstOrNull { it.modelKey == modelKey } ?: return
+        val updatedScore = current.scoreboard.toMutableMap().apply {
+            put(winner.label, (get(winner.label) ?: 0) + 1)
+        }
+        _state.update {
+            it.copy(
+                winnerKey = modelKey,
+                revealed = true,
+                scoreboard = updatedScore,
+            )
+        }
+    }
+
+    fun resetScoreboard() = _state.update { it.copy(scoreboard = emptyMap()) }
+
     fun toggleModel(key: String) {
         _state.update { current ->
             val selected = when {
@@ -113,22 +137,30 @@ class CompareViewModel @Inject constructor(
         }
     }
 
-    fun clearResults() = _state.update { it.copy(runs = emptyList(), error = null) }
+    fun clearResults() = _state.update {
+        it.copy(runs = emptyList(), winnerKey = null, revealed = !it.blindMode, error = null)
+    }
 
     fun run() {
         val current = _state.value
         if (!current.canRun) return
         val prompt = current.prompt.trim()
 
-        val targets = current.choices.filter { it.key in current.selected }
+        val chosen = current.choices.filter { it.key in current.selected }
+        val ordered = if (current.blindMode) chosen.shuffled() else chosen
+        val aliases = listOf("Model A", "Model B", "Model C")
+
         _state.update { state ->
             state.copy(
                 running = true,
+                winnerKey = null,
+                revealed = !state.blindMode,
                 error = null,
-                runs = targets.map { choice ->
+                runs = ordered.mapIndexed { index, choice ->
                     CompareRun(
                         modelKey = choice.key,
                         label = choice.label,
+                        blindAlias = aliases.getOrElse(index) { "Model ${index + 1}" },
                         endpointName = endpointOf(choice.key),
                     )
                 },
@@ -137,14 +169,13 @@ class CompareViewModel @Inject constructor(
 
         viewModelScope.launch {
             val rows = models.observeAll().first()
-            targets.forEach { choice ->
+            ordered.forEach { choice ->
                 val entity = rows.firstOrNull { it.id == choice.key }
                 if (entity == null) {
                     finish(choice.key, error = "That model is no longer available.")
                     return@forEach
                 }
-                // Launched rather than awaited so every model starts at the same moment.
-                launch { runOne(entity, choice.label, prompt) }
+                launch { runOne(entity, prompt) }
             }
         }
     }
@@ -152,7 +183,7 @@ class CompareViewModel @Inject constructor(
     private fun endpointOf(modelId: String): String =
         _state.value.choices.firstOrNull { it.key == modelId }?.endpointName.orEmpty()
 
-    private suspend fun runOne(entity: ModelEntity, label: String, prompt: String) {
+    private suspend fun runOne(entity: ModelEntity, prompt: String) {
         val started = System.currentTimeMillis()
         val endpoint = endpoints.observeEnabledEndpoints().first().firstOrNull { it.id == entity.endpointId }
         if (endpoint == null) {
@@ -171,20 +202,22 @@ class CompareViewModel @Inject constructor(
         runCatching { client.complete(request) }
             .onSuccess { result ->
                 _state.update { state ->
+                    val updated = state.runs.map { run ->
+                        if (run.modelKey != entity.id) {
+                            run
+                        } else {
+                            run.copy(
+                                status = RunStatus.Done,
+                                text = result.content.ifBlank { "(empty reply)" },
+                                elapsedMs = System.currentTimeMillis() - started,
+                                tokens = result.usage.totalTokens.toLong(),
+                                costUsd = result.estimatedCostUsd,
+                            )
+                        }
+                    }
                     state.copy(
-                        runs = state.runs.map { run ->
-                            if (run.modelKey != entity.id) {
-                                run
-                            } else {
-                                run.copy(
-                                    status = RunStatus.Done,
-                                    text = result.content.ifBlank { "(empty reply)" },
-                                    elapsedMs = System.currentTimeMillis() - started,
-                                    tokens = result.usage.totalTokens.toLong(),
-                                    costUsd = result.estimatedCostUsd,
-                                )
-                            }
-                        },
+                        runs = updated,
+                        running = updated.any { it.status == RunStatus.Running },
                     )
                 }
             }

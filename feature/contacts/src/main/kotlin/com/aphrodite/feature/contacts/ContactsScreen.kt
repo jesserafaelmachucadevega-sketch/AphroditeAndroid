@@ -26,20 +26,22 @@ import androidx.compose.ui.unit.dp
 import com.aphrodite.core.adaptive.AphroditeTwoPane
 import com.aphrodite.core.database.entity.ContactEntity
 import com.aphrodite.designsystem.components.AphroditeButton
+import com.aphrodite.designsystem.components.AphroditeButtonSize
 import com.aphrodite.designsystem.components.AphroditeButtonStyle
-import com.aphrodite.designsystem.components.AphroditeCard
 import com.aphrodite.designsystem.components.AphroditeDivider
 import com.aphrodite.designsystem.components.AphroditeEmptyState
 import com.aphrodite.designsystem.components.AphroditeIconButton
+import com.aphrodite.designsystem.components.AphroditePasswordField
 import com.aphrodite.designsystem.components.AphroditeSearchField
 import com.aphrodite.designsystem.components.AphroditeSectionHeader
+import com.aphrodite.designsystem.components.AphroditeSpinner
 import com.aphrodite.designsystem.components.AphroditeTextField
 import com.aphrodite.designsystem.icons.AphroditeIcons
 import com.aphrodite.designsystem.theme.AphroditeRadius
 import com.aphrodite.designsystem.theme.AphroditeSpacing
 import com.aphrodite.designsystem.theme.aphroditeColors
 
-/** Contacts: a searchable address book with a simple editor. */
+/** Contacts: searchable address book with editor and direct CardDAV sync. */
 @Composable
 fun ContactsScreen(
     state: ContactsUiState,
@@ -50,42 +52,90 @@ fun ContactsScreen(
     onDraftChange: (ContactDraft) -> Unit,
     onCancelEdit: () -> Unit,
     onSave: () -> Unit,
+    onOpenCardDav: () -> Unit,
+    onSyncCardDav: () -> Unit,
+    onCardDavDraftChange: (CardDavDraft) -> Unit,
+    onCancelCardDav: () -> Unit,
+    onSaveCardDav: () -> Unit,
+    onClearCardDav: () -> Unit,
+    onImportVcf: () -> Unit = {},
+    onExportVcf: () -> Unit = {},
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    AphroditeTwoPane(
-        showDetail = state.draft != null,
-        modifier = modifier,
-        listWidth = 340.dp,
-        list = {
-            ContactList(
-                state = state,
-                onQueryChange = onQueryChange,
-                onAdd = onAdd,
-                onEdit = onEdit,
-                onDelete = onDelete,
-            )
-        },
-        emptyDetail = {
-            AphroditeEmptyState(
-                title = "Pick a contact",
-                description = "Or add one.",
-                icon = AphroditeIcons.Users,
-            )
-        },
-        detail = {
-            state.draft?.let { draft ->
-                ContactEditor(
-                    draft = draft,
-                    error = state.error,
-                    onChange = onDraftChange,
-                    onCancel = onCancelEdit,
-                    onSave = onSave,
-                    onDismissError = onDismissError,
+    val colors = aphroditeColors
+    Column(modifier = modifier.fillMaxSize()) {
+        if (state.error != null || state.notice != null) {
+            val tint = if (state.error != null) colors.colorError else colors.colorSuccess
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(tint.copy(alpha = 0.14f))
+                    .padding(horizontal = AphroditeSpacing.md, vertical = AphroditeSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = state.error ?: state.notice.orEmpty(),
+                    color = tint,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                AphroditeIconButton(
+                    icon = AphroditeIcons.Close,
+                    contentDescription = "Dismiss",
+                    onClick = onDismissError,
+                    size = 22.dp,
+                    tint = tint,
                 )
             }
-        },
-    )
+        }
+
+        AphroditeTwoPane(
+            showDetail = state.draft != null || state.cardDavDraft != null,
+            modifier = Modifier.weight(1f),
+            listWidth = 340.dp,
+            list = {
+                ContactList(
+                    state = state,
+                    onQueryChange = onQueryChange,
+                    onAdd = onAdd,
+                    onEdit = onEdit,
+                    onDelete = onDelete,
+                    onOpenCardDav = onOpenCardDav,
+                    onSyncCardDav = onSyncCardDav,
+                )
+            },
+            emptyDetail = {
+                AphroditeEmptyState(
+                    title = "Pick a contact",
+                    description = "Or add one, or connect a CardDAV server.",
+                    icon = AphroditeIcons.Users,
+                )
+            },
+            detail = {
+                when {
+                    state.cardDavDraft != null -> CardDavSettingsPane(
+                        draft = state.cardDavDraft,
+                        syncing = state.syncing,
+                        hasConfigured = state.hasCardDav,
+                        onChange = onCardDavDraftChange,
+                        onSave = onSaveCardDav,
+                        onCancel = onCancelCardDav,
+                        onClear = onClearCardDav,
+                        onImportVcf = onImportVcf,
+                        onExportVcf = onExportVcf,
+                    )
+
+                    state.draft != null -> ContactEditor(
+                        draft = state.draft,
+                        onChange = onDraftChange,
+                        onCancel = onCancelEdit,
+                        onSave = onSave,
+                    )
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -95,6 +145,8 @@ private fun ContactList(
     onAdd: () -> Unit,
     onEdit: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onOpenCardDav: () -> Unit,
+    onSyncCardDav: () -> Unit,
 ) {
     val colors = aphroditeColors
     Column(modifier = Modifier.fillMaxSize()) {
@@ -111,11 +163,29 @@ private fun ContactList(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
+            if (state.syncing) {
+                AphroditeSpinner(size = 16.dp)
+            } else if (state.hasCardDav) {
+                AphroditeIconButton(
+                    icon = AphroditeIcons.Refresh,
+                    contentDescription = "Sync CardDAV",
+                    onClick = onSyncCardDav,
+                    size = 28.dp,
+                )
+            }
+            AphroditeIconButton(
+                icon = AphroditeIcons.Cloud,
+                contentDescription = "CardDAV settings",
+                onClick = onOpenCardDav,
+                size = 28.dp,
+                tint = if (state.cardDavDraft != null || state.hasCardDav) colors.accentPrimary else colors.colorMuted,
+            )
             AphroditeIconButton(
                 icon = AphroditeIcons.Plus,
                 contentDescription = "New contact",
                 onClick = onAdd,
                 size = 28.dp,
+                tint = colors.accentPrimary,
             )
         }
         Box(Modifier.padding(horizontal = AphroditeSpacing.sm)) {
@@ -131,7 +201,7 @@ private fun ContactList(
         if (state.visible.isEmpty()) {
             AphroditeEmptyState(
                 title = if (state.query.isBlank()) "No contacts yet" else "No matches",
-                description = if (state.query.isBlank()) "Tap + to add one." else null,
+                description = if (state.query.isBlank()) "Tap + to add one, or tap the cloud icon for CardDAV." else null,
                 icon = AphroditeIcons.Users,
             )
         } else {
@@ -159,6 +229,7 @@ private fun ContactRow(contact: ContactEntity, onClick: () -> Unit, onDelete: ()
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(AphroditeRadius.xs))
+            .clickable(onClick = onClick)
             .padding(vertical = AphroditeSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -176,11 +247,7 @@ private fun ContactRow(contact: ContactEntity, onClick: () -> Unit, onDelete: ()
             )
         }
         Box(Modifier.size(AphroditeSpacing.sm))
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .androidClickable(onClick),
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = contact.displayName,
                 color = colors.fg,
@@ -212,11 +279,9 @@ private fun ContactRow(contact: ContactEntity, onClick: () -> Unit, onDelete: ()
 @Composable
 private fun ContactEditor(
     draft: ContactDraft,
-    error: String?,
     onChange: (ContactDraft) -> Unit,
     onCancel: () -> Unit,
     onSave: () -> Unit,
-    onDismissError: () -> Unit,
 ) {
     val colors = aphroditeColors
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -238,7 +303,7 @@ private fun ContactEditor(
                 text = "Save",
                 onClick = onSave,
                 icon = AphroditeIcons.Check,
-                size = com.aphrodite.designsystem.components.AphroditeButtonSize.Small,
+                size = AphroditeButtonSize.Small,
             )
         }
         AphroditeDivider()
@@ -247,14 +312,6 @@ private fun ContactEditor(
             modifier = Modifier.fillMaxWidth().padding(AphroditeSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(AphroditeSpacing.md),
         ) {
-            if (error != null) {
-                Text(
-                    text = error,
-                    color = colors.colorError,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.androidClickable(onDismissError),
-                )
-            }
             AphroditeSectionHeader(
                 title = if (draft.isNew) "New contact" else "Edit contact",
                 icon = AphroditeIcons.User,
@@ -281,7 +338,7 @@ private fun ContactEditor(
                 value = draft.organization,
                 onValueChange = { onChange(draft.copy(organization = it)) },
                 placeholder = "Organisation",
-                leadingIcon = AphroditeIcons.Home,
+                leadingIcon = AphroditeIcons.Users,
             )
             AphroditeTextField(
                 value = draft.title,
@@ -294,15 +351,88 @@ private fun ContactEditor(
                 onValueChange = { onChange(draft.copy(notes = it)) },
                 placeholder = "Notes",
                 leadingIcon = AphroditeIcons.Notes,
+                singleLine = false,
+                minHeight = 120.dp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CardDavSettingsPane(
+    draft: CardDavDraft,
+    syncing: Boolean,
+    hasConfigured: Boolean,
+    onChange: (CardDavDraft) -> Unit,
+    onSave: () -> Unit,
+    onCancel: () -> Unit,
+    onClear: () -> Unit,
+    onImportVcf: () -> Unit,
+    onExportVcf: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(AphroditeSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(AphroditeSpacing.md),
+    ) {
+        AphroditeSectionHeader(title = "CardDAV Sync & vCard", icon = AphroditeIcons.Cloud)
+        Row(horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm)) {
+            AphroditeButton(
+                text = "Import .vcf",
+                onClick = onImportVcf,
+                icon = AphroditeIcons.Upload,
+                style = AphroditeButtonStyle.Secondary,
+                size = AphroditeButtonSize.Small,
+            )
+            AphroditeButton(
+                text = "Export .vcf",
+                onClick = onExportVcf,
+                icon = AphroditeIcons.Download,
+                style = AphroditeButtonStyle.Secondary,
+                size = AphroditeButtonSize.Small,
+            )
+        }
+        AphroditeDivider()
+        AphroditeTextField(
+            value = draft.serverUrl,
+            onValueChange = { onChange(draft.copy(serverUrl = it)) },
+            placeholder = "https://cloud.example.com/remote.php/dav/addressbooks/users/user/",
+            leadingIcon = AphroditeIcons.Server,
+        )
+        AphroditeTextField(
+            value = draft.username,
+            onValueChange = { onChange(draft.copy(username = it)) },
+            placeholder = "Username",
+            leadingIcon = AphroditeIcons.User,
+        )
+        AphroditePasswordField(
+            value = draft.password,
+            onValueChange = { onChange(draft.copy(password = it)) },
+            placeholder = if (draft.hasStoredPassword) "Leave blank to keep stored password" else "Password or app password",
+            revealed = false,
+            onToggleReveal = {},
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm)) {
+            AphroditeButton(
+                text = "Save & sync",
+                onClick = onSave,
+                icon = AphroditeIcons.Check,
+                loading = syncing,
             )
             AphroditeButton(
                 text = "Cancel",
                 onClick = onCancel,
                 style = AphroditeButtonStyle.Secondary,
             )
-            Box(Modifier.size(AphroditeSpacing.huge))
+            if (hasConfigured) {
+                AphroditeButton(
+                    text = "Disconnect",
+                    onClick = onClear,
+                    style = AphroditeButtonStyle.Danger,
+                )
+            }
         }
     }
 }
-
-private fun Modifier.androidClickable(onClick: () -> Unit): Modifier = clickable(onClick = onClick)

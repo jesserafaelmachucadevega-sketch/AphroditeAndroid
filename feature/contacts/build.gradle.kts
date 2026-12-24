@@ -15,6 +15,9 @@ dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:adaptive"))
     implementation(project(":core:database"))
+    implementation(project(":core:datastore"))
     implementation(project(":core:network"))
     implementation(project(":core:security"))
+
+    testImplementation(libs.junit)
 }

@@ -1,5 +1,6 @@
 package com.aphrodite.feature.compare
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,16 +31,17 @@ import com.aphrodite.designsystem.theme.AphroditeSpacing
 import com.aphrodite.designsystem.theme.aphroditeColors
 
 /**
- * One prompt, several models, side by side.
- *
- * Columns rather than a stacked list, because the comparison is the point: answers that have to be
- * scrolled between are answers you cannot actually compare.
+ * Side-by-side model comparison with optional Blind Mode, winner voting, and live scoreboard.
  */
 @Composable
 fun CompareScreen(
     state: CompareUiState,
     onPromptChange: (String) -> Unit,
     onToggleModel: (String) -> Unit,
+    onToggleBlindMode: (Boolean) -> Unit = {},
+    onVote: (String) -> Unit = {},
+    onReveal: () -> Unit = {},
+    onResetScoreboard: () -> Unit = {},
     onRun: () -> Unit,
     onClear: () -> Unit,
     onDismissError: () -> Unit,
@@ -68,6 +70,20 @@ fun CompareScreen(
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.weight(1f),
                 )
+                AphroditeButton(
+                    text = if (state.blindMode) "Blind: On" else "Blind: Off",
+                    onClick = { onToggleBlindMode(!state.blindMode) },
+                    style = if (state.blindMode) AphroditeButtonStyle.Primary else AphroditeButtonStyle.Secondary,
+                    size = AphroditeButtonSize.Small,
+                )
+                if (state.blindMode && !state.revealed && state.runs.isNotEmpty() && !state.running) {
+                    AphroditeButton(
+                        text = "Reveal",
+                        onClick = onReveal,
+                        style = AphroditeButtonStyle.Secondary,
+                        size = AphroditeButtonSize.Small,
+                    )
+                }
                 if (state.runs.isNotEmpty() && !state.running) {
                     AphroditeButton(
                         text = "Clear",
@@ -82,6 +98,38 @@ fun CompareScreen(
                     icon = AphroditeIcons.Play,
                     enabled = state.canRun,
                     size = AphroditeButtonSize.Small,
+                )
+            }
+        }
+
+        if (state.scoreboard.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = AphroditeSpacing.md, vertical = AphroditeSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm),
+            ) {
+                Text(
+                    text = "Scoreboard:",
+                    color = colors.colorAccent,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                state.scoreboard.entries.sortedByDescending { it.value }.forEach { (model, wins) ->
+                    Text(
+                        text = "$model ($wins)",
+                        color = colors.fg,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                AphroditeIconButton(
+                    icon = AphroditeIcons.Trash,
+                    contentDescription = "Reset scoreboard",
+                    onClick = onResetScoreboard,
+                    size = 20.dp,
+                    tint = colors.colorMuted,
                 )
             }
         }
@@ -121,7 +169,7 @@ fun CompareScreen(
         if (state.runs.isEmpty()) {
             AphroditeEmptyState(
                 title = "Compare models",
-                description = "Pick two or three models and send them the same prompt.",
+                description = "Pick two or three models, optionally turn on Blind Mode, and compare replies side by side.",
                 icon = AphroditeIcons.Compare,
             )
         } else {
@@ -130,7 +178,14 @@ fun CompareScreen(
                 horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.sm),
             ) {
                 state.runs.forEach { run ->
-                    RunColumn(run = run, modifier = Modifier.weight(1f).fillMaxHeight())
+                    RunColumn(
+                        run = run,
+                        showIdentity = !state.blindMode || state.revealed,
+                        isWinner = state.winnerKey == run.modelKey,
+                        canVote = state.canVote && run.status == RunStatus.Done,
+                        onVote = { onVote(run.modelKey) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
                 }
             }
         }
@@ -139,14 +194,14 @@ fun CompareScreen(
 
 @Composable
 private fun ModelPicker(state: CompareUiState, onToggleModel: (String) -> Unit) {
-    val colors = aphroditeColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = AphroditeSpacing.md, vertical = AphroditeSpacing.xs),
         horizontalArrangement = Arrangement.spacedBy(AphroditeSpacing.xs),
     ) {
-        state.choices.take(6).forEach { choice ->
+        state.choices.forEach { choice ->
             val selected = choice.key in state.selected
             AphroditeButton(
                 text = choice.label,
@@ -156,27 +211,49 @@ private fun ModelPicker(state: CompareUiState, onToggleModel: (String) -> Unit) 
             )
         }
     }
-    if (state.choices.size > 6) {
-        Text(
-            text = "${state.choices.size - 6} more models are available in Providers.",
-            color = colors.colorSubheader,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = AphroditeSpacing.md),
-        )
-    }
 }
 
 @Composable
-private fun RunColumn(run: CompareRun, modifier: Modifier = Modifier) {
+private fun RunColumn(
+    run: CompareRun,
+    showIdentity: Boolean,
+    isWinner: Boolean,
+    canVote: Boolean,
+    onVote: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = aphroditeColors
-    AphroditeCard(modifier = modifier) {
+    AphroditeCard(
+        modifier = modifier,
+        selected = isWinner,
+        borderColor = if (isWinner) colors.colorSuccess else null,
+    ) {
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Text(
-                text = run.label,
-                color = colors.fg,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (showIdentity) run.label else run.blindAlias,
+                    color = colors.fg,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isWinner) {
+                    Text(
+                        text = "WINNER",
+                        color = colors.colorSuccess,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                } else if (canVote) {
+                    AphroditeButton(
+                        text = "Vote",
+                        onClick = onVote,
+                        icon = AphroditeIcons.Star,
+                        style = AphroditeButtonStyle.Secondary,
+                        size = AphroditeButtonSize.Small,
+                    )
+                }
+            }
             Text(
                 text = when (run.status) {
                     RunStatus.Running -> "Running…"

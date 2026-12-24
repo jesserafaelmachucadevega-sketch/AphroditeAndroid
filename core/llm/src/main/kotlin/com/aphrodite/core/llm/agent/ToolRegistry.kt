@@ -27,12 +27,23 @@ class ToolRegistry @Inject constructor(
     searchMemory: com.aphrodite.core.llm.tools.SearchMemoryTool,
     loadSkill: com.aphrodite.core.llm.tools.LoadSkillTool,
     research: com.aphrodite.core.llm.tools.ResearchTool,
+    listNotes: com.aphrodite.core.llm.tools.ListNotesTool,
+    createNote: com.aphrodite.core.llm.tools.CreateNoteTool,
+    listCalendarEvents: com.aphrodite.core.llm.tools.ListCalendarEventsTool,
+    createCalendarEvent: com.aphrodite.core.llm.tools.CreateCalendarEventTool,
+    searchContacts: com.aphrodite.core.llm.tools.SearchContactsTool,
+    createContact: com.aphrodite.core.llm.tools.CreateContactTool,
+    listTasks: com.aphrodite.core.llm.tools.ListTasksTool,
+    createTask: com.aphrodite.core.llm.tools.CreateTaskTool,
+    youtubeTranscript: com.aphrodite.core.llm.tools.YouTubeTranscriptTool,
     private val mcp: com.aphrodite.core.llm.mcp.McpManager,
 ) {
     private val builtIn: List<Tool> =
         listOf(
             webSearch, fetchUrl, currentTime, calculate,
             searchDocuments, saveMemory, searchMemory, loadSkill, research,
+            listNotes, createNote, listCalendarEvents, createCalendarEvent,
+            searchContacts, createContact, listTasks, createTask, youtubeTranscript,
         )
 
     /**

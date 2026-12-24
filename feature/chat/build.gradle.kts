@@ -20,6 +20,5 @@ dependencies {
     implementation(project(":core:voice"))
     implementation(project(":core:markdown"))
     implementation(project(":core:media"))
-    implementation(project(":core:speech"))
     implementation(project(":core:notifications"))
 }
