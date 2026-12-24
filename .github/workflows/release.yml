@@ -1,0 +1,110 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (defaults to v<appVersionName> from gradle/libs.versions.toml)'
+        required: false
+        type: string
+      title:
+        description: 'Release title (defaults to "Aphrodite <version>")'
+        required: false
+        type: string
+      notes:
+        description: 'Release notes (defaults to auto-generated GitHub release notes)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android NDK and CMake & accept SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          fi
+          echo "Using sdkmanager: $SDKMANAGER (SDK_ROOT=$SDK_ROOT)"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Fetch llama.cpp at pinned commit
+        run: bash scripts/fetch-llama.sh
+
+      - name: Resolve version and tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TITLE: ${{ inputs.title }}
+        run: |
+          APP_VERSION=$(grep -E '^appVersionName\s*=' gradle/libs.versions.toml | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="v${APP_VERSION}"
+          fi
+          VERSION="${TAG#v}"
+          TITLE="${INPUT_TITLE:-Aphrodite ${VERSION}}"
+          APK_NAME="Aphrodite-${VERSION}.apk"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Building ${APK_NAME} for release ${TAG} (${TITLE})"
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - name: Stage APK asset
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "${{ steps.meta.outputs.apk_name }}"
+          ls -lh "${{ steps.meta.outputs.apk_name }}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TITLE: ${{ steps.meta.outputs.title }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          INPUT_NOTES: ${{ inputs.notes }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — uploading and replacing $APK_NAME"
+            gh release upload "$TAG" "$APK_NAME" --clobber
+          else
+            if [ -n "$INPUT_NOTES" ]; then
+              gh release create "$TAG" "$APK_NAME" \
+                --target "${GITHUB_SHA}" \
+                --title "$TITLE" \
+                --notes "$INPUT_NOTES"
+            else
+              gh release create "$TAG" "$APK_NAME" \
+                --target "${GITHUB_SHA}" \
+                --title "$TITLE" \
+                --generate-notes
+            fi
+          fi
